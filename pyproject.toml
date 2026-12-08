@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quantencrypt"
-version = "0.2.0"
+version = "0.3.0"
 description = "Quantum-safe encryption toolkit — post-quantum cryptography for modern applications"
 readme = "README.md"
 license = "MIT"
@@ -15,12 +15,22 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Prototype API + SDK: FastAPI service, uvicorn server, httpx client.
+api = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+]
 dev = [
     "pytest>=8",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
 ]
 
 [project.scripts]
 quantencrypt = "quantencrypt.cli:main"
+quantencrypt-api = "quantencrypt.api:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
