@@ -4,9 +4,11 @@
 a toolkit and, later, a service that lets developers encrypt data today
 in a way that stays safe when quantum computers arrive.
 
-**Current status (8 December 2026):** Phase 0 / early Phase 1. A public
-repository with a BB84 simulation, an AES-GCM hybrid demo, tests, and
-this roadmap. Prototype only — not audited, not production-ready.
+**Current status (8 December 2026):** Phase 1 complete; Phase 2 not
+started. The public repository now has an interactive web demo, a
+plain-language explainer, example integrations, and a written
+walkthrough, alongside the BB84 simulation and AES-GCM hybrid demo.
+Prototype only — not audited, not production-ready.
 See the disclaimer in [README.md](README.md).
 
 ---
@@ -39,17 +41,21 @@ Success criteria:
 immediately understand the value.
 
 Milestones:
-- Interactive demo: BB84 key exchange with a live QBER chart, Eve on/off
-  toggle, and an encrypted message round-trip
-- A short explainer: “What breaks, what doesn’t” — RSA/ECC vs. AES and
-  post-quantum KEMs, in plain language
-- Example integrations: encrypt a file, encrypt a chat message
-- Basic telemetry-free usage docs and a 2-minute video / GIF walkthrough
+- [x] Interactive demo: BB84 key exchange with a live QBER chart, Eve on/off
+  toggle, and an encrypted message round-trip (`demo/index.html`)
+- [x] A short explainer: “What breaks, what doesn’t” — RSA/ECC vs. AES and
+  post-quantum KEMs, in plain language (`docs/explainer.md`)
+- [x] Example integrations: encrypt a file, encrypt a chat message
+  (`examples/encrypt_file.py`, `examples/encrypt_message.py`)
+- [x] Basic telemetry-free usage docs and a 2-minute walkthrough —
+  written walkthrough (`docs/walkthrough.md`) instead of a video / GIF,
+  by decision: no video was produced
 
 Success criteria:
-- 10 people outside the project can run the demo without help and explain
-  back what QBER means.
-- At least 3 inbound questions / issues from developers or potential users.
+- [ ] 10 people outside the project can run the demo without help and explain
+  back what QBER means. — Not yet met; needs outside testers.
+- [ ] At least 3 inbound questions / issues from developers or potential users.
+  — Not yet met; needs public feedback.
 
 ## Phase 2 — Post-quantum hybrid encryption
 

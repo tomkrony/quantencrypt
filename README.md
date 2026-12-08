@@ -29,6 +29,29 @@ encryption. It currently provides:
 - **A CLI demo** (`src/quantencrypt/cli.py`) that runs BB84, derives a key,
   encrypts a message, and decrypts it again, so the whole loop can be
   seen end to end.
+- **An interactive web demo** (`demo/index.html`): BB84 in the browser
+  with a live QBER chart, an Eve on/off toggle, and a real AES-GCM
+  encrypt/decrypt round-trip via WebCrypto. No server, no telemetry.
+- **Example integrations** (`examples/`): encrypt a file
+  (`encrypt_file.py`) and encrypt a chat message (`encrypt_message.py`).
+- **Plain-language docs** (`docs/`): "What breaks, what doesn't"
+  (`explainer.md`) and a 2-minute written walkthrough of the demo
+  (`walkthrough.md`).
+
+## Interactive demo
+
+Serve the repository locally and open the demo (WebCrypto needs a
+secure context, so serve it rather than opening the file directly):
+
+```bash
+python3 -m http.server 8000
+# then open http://localhost:8000/demo/
+```
+
+Run a key exchange with Eve off (QBER near 0%), turn Eve on and watch
+QBER jump to about 25%, then run clean again and encrypt a message.
+A written step-by-step walkthrough is in
+[docs/walkthrough.md](docs/walkthrough.md).
 
 ## Quickstart
 
@@ -51,6 +74,25 @@ pytest
 
 Requires Python 3.9+ and the `cryptography` package.
 
+## Examples
+
+```bash
+# Encrypt a file with a BB84-derived key (seeded, reproducible)
+python examples/encrypt_file.py encrypt notes.txt notes.txt.qe --seed 42
+python examples/encrypt_file.py decrypt notes.txt.qe notes-restored.txt --seed 42
+
+# Or with a fresh random key saved to a key file (keep it secret)
+python examples/encrypt_file.py encrypt notes.txt notes.txt.qe --key-file my.key
+python examples/encrypt_file.py decrypt notes.txt.qe notes-restored.txt --key-file my.key
+
+# Encrypt a chat message and print a JSON envelope
+python examples/encrypt_message.py send --from alice --seed 42 "Meet at 18:00"
+python examples/encrypt_message.py receive --seed 42 '<envelope JSON>'
+```
+
+No telemetry is collected anywhere in this project — the demo, the CLI,
+and the examples all run locally.
+
 ## Project layout
 
 ```text
@@ -59,6 +101,14 @@ Requires Python 3.9+ and the `cryptography` package.
 ├── ROADMAP.md
 ├── LICENSE
 ├── pyproject.toml
+├── demo/
+│   └── index.html     # Interactive BB84 web demo (self-contained)
+├── docs/
+│   ├── explainer.md   # "What breaks, what doesn't"
+│   └── walkthrough.md # 2-minute written demo walkthrough
+├── examples/
+│   ├── encrypt_file.py    # Encrypt/decrypt a file
+│   └── encrypt_message.py # Encrypt/decrypt a chat message
 ├── src/
 │   └── quantencrypt/
 │       ├── __init__.py
@@ -67,7 +117,9 @@ Requires Python 3.9+ and the `cryptography` package.
 │       └── cli.py         # CLI demo
 └── tests/
     ├── test_bb84.py
-    └── test_hybrid.py
+    ├── test_hybrid.py
+    ├── test_examples.py
+    └── test_demo.py
 ```
 
 ## Roadmap
