@@ -1,8 +1,14 @@
 """Command-line demo for quantencrypt.
 
-Runs the full loop end to end:
-BB84 key exchange -> derive an AES key -> encrypt a message ->
-decrypt it again.
+Two demos:
+
+- ``demo`` — the BB84 simulation: a teaching model of quantum key
+  distribution, not a real quantum channel. Education only.
+- ``hybrid`` — the real key exchange: ML-KEM-768 + X25519 hybrid
+  encapsulation (via liboqs), HKDF key derivation, AES-256-GCM
+  encryption, and signatures for authenticity. This is the Phase 2
+  demo path. Without liboqs it runs the classical-only X25519 path
+  and says so loudly.
 
 Prototype disclaimer: demo only, not production-ready. See README.md.
 """
@@ -11,9 +17,36 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
+
+from cryptography.hazmat.primitives.asymmetric.x25519 import (
+    X25519PrivateKey,
+)
 
 from .bb84 import simulate_bb84
 from .hybrid import decrypt, derive_key, encrypt
+from .hybrid_kem import (
+    MODE_CLASSICAL_ONLY,
+    MODE_HYBRID,
+    open_envelope,
+    seal,
+    seal_classical_only,
+    x25519_private_to_bytes,
+)
+from .pq import (
+    ML_DSA_DEFAULT,
+    ML_KEM_DEFAULT,
+    backend_available,
+    get_backend,
+)
+from .signatures import (
+    ed25519_keypair,
+    ed25519_sign,
+    ed25519_verify,
+    mldsa_keypair,
+    mldsa_sign,
+    mldsa_verify,
+)
 
 
 def demo(bits: int = 256, seed: int | None = None, eavesdropper: bool = False) -> int:
@@ -47,14 +80,119 @@ def demo(bits: int = 256, seed: int | None = None, eavesdropper: bool = False) -
     return 0 if recovered == message else 1
 
 
+def hybrid_demo(message: str = "Hello, quantum-safe world!",
+                require_pq: bool = False) -> int:
+    """Real hybrid key exchange demo: ML-KEM + X25519 -> AES-256-GCM.
+
+    Generates a recipient keypair, seals ``message`` for it,
+    authenticates the envelope with signatures, opens it again,
+    and verifies everything. Prints key / ciphertext sizes and
+    timings so the cost of the post-quantum parts is visible.
+
+    Without liboqs this runs the classical-only X25519 path and
+    says so explicitly (exit code still 0, because the classical
+    parts are real); with ``--require-pq`` it exits 2 instead.
+    """
+    print("quantencrypt hybrid demo — ML-KEM + X25519 -> AES-256-GCM")
+    pq_available = backend_available()
+    if pq_available:
+        backend = get_backend()
+        kems = backend.kem_algorithms()
+        sigs = backend.sig_algorithms()
+        print(f"Post-quantum backend: liboqs "
+              f"(ML-KEM-768 and ML-DSA-65 available; "
+              f"{len(kems)} KEMs, {len(sigs)} signature schemes enabled)")
+    else:
+        print("Post-quantum backend: NOT AVAILABLE (liboqs not installed)")
+        print("  -> running the classical-only X25519 path. This is NOT")
+        print("     post-quantum. Install liboqs (see docs/pqc-status.md)")
+        print("     and re-run for the real hybrid exchange.")
+        if require_pq:
+            print("Aborted: --require-pq was given but liboqs is missing.")
+            return 2
+
+    # -- recipient key generation -----------------------------------
+    t0 = time.perf_counter()
+    if pq_available:
+        kem_pk, kem_sk = backend.kem_keypair(ML_KEM_DEFAULT)
+        mldsa_pk, mldsa_sk = mldsa_keypair(ML_DSA_DEFAULT)
+        print(f"ML-KEM-768 keypair: public {len(kem_pk)} bytes, "
+              f"secret {len(kem_sk)} bytes "
+              f"({time.perf_counter() - t0:.3f}s)")
+        print(f"ML-DSA-65 keypair: public {len(mldsa_pk)} bytes, "
+              f"secret {len(mldsa_sk)} bytes")
+    else:
+        kem_pk = kem_sk = None
+        mldsa_pk = mldsa_sk = None
+
+    x25519_private = X25519PrivateKey.generate()
+    x25519_sk = x25519_private_to_bytes(x25519_private)
+    x25519_pk = x25519_private.public_key().public_bytes_raw()
+    ed_pk, ed_sk = ed25519_keypair()
+    print(f"X25519 keypair: public {len(x25519_pk)} bytes, "
+          f"secret {len(x25519_sk)} bytes")
+
+    # -- seal --------------------------------------------------------
+    t0 = time.perf_counter()
+    if pq_available:
+        assert kem_pk is not None
+        envelope = seal(message, kem_pk, x25519_pk)
+        mode = MODE_HYBRID
+    else:
+        envelope = seal_classical_only(message, x25519_pk)
+        mode = MODE_CLASSICAL_ONLY
+    seal_s = time.perf_counter() - t0
+    kem_ct_len = len(envelope.kem_ciphertext or b"")
+    total_overhead = kem_ct_len + len(envelope.x25519_ephemeral_public) \
+        + len(envelope.nonce) + 16  # GCM tag
+    print(f"Sealed {len(message.encode('utf-8'))} bytes in {seal_s:.3f}s "
+          f"(mode: {mode})")
+    print(f"  KEM ciphertext: {kem_ct_len} bytes"
+          + (" (ML-KEM-768)" if pq_available else " (none — classical-only)"))
+    print(f"  X25519 ephemeral public key: "
+          f"{len(envelope.x25519_ephemeral_public)} bytes")
+    print(f"  Total encapsulation overhead: {total_overhead} bytes "
+          f"(KEM ct + ephemeral pk + nonce + GCM tag)")
+
+    # -- authenticate the envelope ----------------------------------
+    envelope_json = envelope.to_json().encode("utf-8")
+    ed_sig = ed25519_sign(ed_sk, envelope_json)
+    print(f"Ed25519 signature over envelope: {len(ed_sig)} bytes "
+          f"(classical — interim authenticity)")
+    print(f"  Ed25519 verifies: "
+          f"{ed25519_verify(ed_pk, envelope_json, ed_sig)}")
+    if pq_available:
+        assert mldsa_sk is not None and mldsa_pk is not None
+        pq_sig = mldsa_sign(mldsa_sk, envelope_json)
+        print(f"ML-DSA-65 signature over envelope: {len(pq_sig)} bytes "
+              f"(post-quantum)")
+        print(f"  ML-DSA-65 verifies: "
+              f"{mldsa_verify(mldsa_pk, envelope_json, pq_sig)}")
+
+    # -- open ---------------------------------------------------------
+    t0 = time.perf_counter()
+    recovered = open_envelope(envelope, kem_sk, x25519_sk).decode("utf-8")
+    print(f"Opened envelope in {time.perf_counter() - t0:.3f}s; "
+          f"decrypted message: {recovered!r}")
+    ok = recovered == message
+    print("Hybrid demo complete." if ok else "Hybrid demo FAILED: mismatch.")
+    if not pq_available:
+        print("Note: this run was classical-only. The encryption and")
+        print("signatures above are real, but nothing here is")
+        print("post-quantum until liboqs is installed.")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="quantencrypt",
-        description="quantencrypt demo — BB84 + hybrid AES-GCM encryption.",
+        description="quantencrypt demo — BB84 simulation or real "
+                    "post-quantum hybrid key exchange.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    demo_parser = sub.add_parser("demo", help="Run the BB84 + hybrid demo.")
+    demo_parser = sub.add_parser(
+        "demo", help="Run the BB84 simulation + hybrid demo (education).")
     demo_parser.add_argument("--bits", type=int, default=256,
                              help="Number of qubits to send (default: 256).")
     demo_parser.add_argument("--seed", type=int, default=None,
@@ -62,10 +200,24 @@ def main(argv: list[str] | None = None) -> int:
     demo_parser.add_argument("--eavesdropper", action="store_true",
                              help="Simulate Eve intercepting the channel.")
 
+    hybrid_parser = sub.add_parser(
+        "hybrid",
+        help="Run the real hybrid demo: ML-KEM + X25519 -> AES-256-GCM.")
+    hybrid_parser.add_argument("--message", type=str,
+                               default="Hello, quantum-safe world!",
+                               help="Message to seal and open.")
+    hybrid_parser.add_argument("--require-pq", action="store_true",
+                               help="Fail instead of falling back to the "
+                                    "classical-only path when liboqs is "
+                                    "missing.")
+
     args = parser.parse_args(argv)
     if args.command == "demo":
         return demo(bits=args.bits, seed=args.seed,
                     eavesdropper=args.eavesdropper)
+    if args.command == "hybrid":
+        return hybrid_demo(message=args.message,
+                           require_pq=args.require_pq)
     parser.print_help()
     return 1
 

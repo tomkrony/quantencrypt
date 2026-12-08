@@ -1,14 +1,18 @@
-"""Hybrid encryption — AES-256-GCM, with a BB84-derived key.
+"""Hybrid encryption — AES-256-GCM, with a key from a key exchange.
 
-Hybrid pattern: the *key* comes from a (currently simulated) quantum /
-post-quantum key exchange, and the *data* is encrypted with a standard,
-vetted authenticated cipher — AES-256-GCM. No custom cipher is used.
+Hybrid pattern: the *key* comes from a key exchange, and the *data*
+is encrypted with a standard, vetted authenticated cipher —
+AES-256-GCM. No custom cipher is used.
+
+The key can come from the real post-quantum exchange
+(:mod:`quantencrypt.hybrid_kem`, ML-KEM + X25519 via liboqs), from a
+fresh random key (:func:`generate_key`), or — for teaching only —
+from the BB84 simulation (:func:`derive_key`). The BB84 path is a
+demo-grade derivation, not a production KDF.
 
 Prototype disclaimer: this is a research / demo prototype, not
 production-ready software. It is not audited and must not be used to
-protect real secrets. In the full product (see ROADMAP.md, Phase 2)
-the key will come from a standardised post-quantum KEM such as ML-KEM
-(Kyber), in hybrid mode with X25519 — not from this simulation.
+protect real secrets.
 """
 
 from __future__ import annotations
