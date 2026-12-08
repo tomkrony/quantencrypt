@@ -23,6 +23,18 @@ from .pq import (
     backend_available,
     get_backend,
 )
+from .qkd import (
+    CloudSimulatorChannel,
+    QKDAbortError,
+    QKDResult,
+    QuantumChannel,
+    SimulatedChannel,
+    estimate_key_rate,
+    privacy_amplify,
+    reconcile,
+    reconcile_and_amplify,
+    run_qkd,
+)
 from .signatures import (
     ed25519_keypair,
     ed25519_sign,
@@ -34,6 +46,7 @@ from .signatures import (
 
 __all__ = [
     "BB84Result",
+    "CloudSimulatorChannel",
     "HybridEnvelope",
     "KeyPairBundle",
     "KeyStore",
@@ -42,6 +55,10 @@ __all__ = [
     "MODE_CLASSICAL_ONLY",
     "MODE_HYBRID",
     "PQBackendUnavailable",
+    "QKDAbortError",
+    "QKDResult",
+    "QuantumChannel",
+    "SimulatedChannel",
     "backend_available",
     "decrypt",
     "derive_key",
@@ -49,15 +66,20 @@ __all__ = [
     "ed25519_sign",
     "ed25519_verify",
     "encrypt",
+    "estimate_key_rate",
     "generate_key",
     "get_backend",
     "mldsa_keypair",
     "mldsa_sign",
     "mldsa_verify",
     "open_envelope",
+    "privacy_amplify",
+    "reconcile",
+    "reconcile_and_amplify",
+    "run_qkd",
     "seal",
     "seal_classical_only",
     "simulate_bb84",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

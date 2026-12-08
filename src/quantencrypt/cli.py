@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
 
 from .bb84 import simulate_bb84
 from .hybrid import decrypt, derive_key, encrypt
+from .qkd import CloudSimulatorChannel, SimulatedChannel, run_qkd
 from .hybrid_kem import (
     MODE_CLASSICAL_ONLY,
     MODE_HYBRID,
@@ -183,11 +184,72 @@ def hybrid_demo(message: str = "Hello, quantum-safe world!",
     return 0 if ok else 1
 
 
+def qkd_demo(
+    bits: int = 1024,
+    seed: int | None = None,
+    noise: float = 0.0,
+    eavesdropper: bool = False,
+    channel: str = "simulated",
+) -> int:
+    """Run a BB84 key exchange over a QKD channel adapter.
+
+    Unlike ``demo`` (the raw simulation), this runs the Phase 3
+    path: channel adapter, error correction, and privacy
+    amplification, with the key rate reported. Aborts (exit 1)
+    when the QBER is too high or reconciliation fails.
+    """
+    if channel == "cloud":
+        ch: SimulatedChannel = CloudSimulatorChannel(
+            noise_rate=noise, eavesdropper=eavesdropper
+        )
+    elif channel == "simulated":
+        ch = SimulatedChannel(noise_rate=noise, eavesdropper=eavesdropper)
+    else:
+        print(f"Unknown channel: {channel!r} (use simulated or cloud)")
+        return 2
+    result = run_qkd(ch, n=bits, seed=seed)
+    print(f"QKD: channel {result.channel_name} ({result.channel_backend})")
+    print(f"QKD: sent {result.bits_sent} qubits, "
+          f"sifted {result.sifted_length} bits "
+          f"(sift rate {result.sift_rate:.3f})")
+    print(f"QKD: QBER: {result.qber:.3f}")
+    print(f"QKD: bits corrected: {result.bits_corrected}, "
+          f"parity bits leaked: {result.parity_bits_leaked}")
+    if result.aborted:
+        print(f"ABORTED: {result.abort_reason}")
+        return 1
+    assert result.final_key is not None
+    print(f"QKD: final key: {result.final_key_bits} bits "
+          f"(key rate {result.key_rate:.3f} bits/qubit)")
+    print("QKD complete.")
+    return 0
+
+
+def api_server(host: str, port: int, admin_key: str | None,
+               store_dir: str | None, audit_file: str | None) -> int:
+    """Start the prototype API server (needs the ``api`` extra)."""
+    try:
+        from .api import main as api_main
+    except ImportError:
+        print("The API needs FastAPI: pip install -e \".[api]\" "
+              "and re-run `quantencrypt api`.")
+        return 2
+    argv = ["--host", host, "--port", str(port)]
+    if admin_key:
+        argv += ["--admin-key", admin_key]
+    if store_dir:
+        argv += ["--store-dir", store_dir]
+    if audit_file:
+        argv += ["--audit-file", audit_file]
+    return api_main(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="quantencrypt",
-        description="quantencrypt demo — BB84 simulation or real "
-                    "post-quantum hybrid key exchange.",
+        description="quantencrypt demo — BB84 simulation, QKD channel "
+                    "runs, real post-quantum hybrid key exchange, or "
+                    "the prototype API server.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -211,6 +273,31 @@ def main(argv: list[str] | None = None) -> int:
                                     "classical-only path when liboqs is "
                                     "missing.")
 
+    qkd_parser = sub.add_parser(
+        "qkd",
+        help="Run a BB84 key exchange over a QKD channel adapter, "
+             "with error correction and privacy amplification.")
+    qkd_parser.add_argument("--bits", type=int, default=1024,
+                            help="Number of qubits to send (default: 1024).")
+    qkd_parser.add_argument("--seed", type=int, default=None,
+                            help="Random seed for a reproducible run.")
+    qkd_parser.add_argument("--noise", type=float, default=0.0,
+                            help="Channel noise rate 0-1 (default: 0).")
+    qkd_parser.add_argument("--eavesdropper", action="store_true",
+                            help="Simulate Eve intercepting the channel.")
+    qkd_parser.add_argument("--channel", choices=["simulated", "cloud"],
+                            default="simulated",
+                            help="Channel adapter (default: simulated).")
+
+    api_parser = sub.add_parser(
+        "api",
+        help="Start the prototype API server (needs the api extra).")
+    api_parser.add_argument("--host", default="127.0.0.1")
+    api_parser.add_argument("--port", type=int, default=8000)
+    api_parser.add_argument("--admin-key", default=None)
+    api_parser.add_argument("--store-dir", default=None)
+    api_parser.add_argument("--audit-file", default=None)
+
     args = parser.parse_args(argv)
     if args.command == "demo":
         return demo(bits=args.bits, seed=args.seed,
@@ -218,6 +305,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "hybrid":
         return hybrid_demo(message=args.message,
                            require_pq=args.require_pq)
+    if args.command == "qkd":
+        return qkd_demo(bits=args.bits, seed=args.seed, noise=args.noise,
+                        eavesdropper=args.eavesdropper,
+                        channel=args.channel)
+    if args.command == "api":
+        return api_server(host=args.host, port=args.port,
+                          admin_key=args.admin_key,
+                          store_dir=args.store_dir,
+                          audit_file=args.audit_file)
     parser.print_help()
     return 1
 
