@@ -92,11 +92,12 @@ The standardised ones, published by NIST in 2024, are:
 
 "Standardised" matters: it means the algorithms went through years of
 public scrutiny, and implementations can be tested against each other.
-quantencrypt's roadmap (Phase 2) is to use ML-KEM, from a vetted
-library, in hybrid mode — ML-KEM *plus* a classical key exchange
-(X25519), so the system stays safe even if one of the two turns out
-to be weaker than expected. It will not invent its own post-quantum
-algorithm.
+quantencrypt's Phase 2 uses ML-KEM, from the vetted liboqs library,
+in hybrid mode — ML-KEM *plus* a classical key exchange (X25519), so
+the system stays safe even if one of the two turns out to be weaker
+than expected. It does not invent its own post-quantum algorithm.
+See [pqc-status.md](pqc-status.md) for exactly what is real and how
+the binding was verified.
 
 ## Where does BB84 / quantum key distribution fit?
 
@@ -131,9 +132,10 @@ limits are acceptable.
 - Cryptography is only one part of security. Stolen passwords, buggy
   software, and misconfigured servers break systems far more often
   than broken ciphers do.
-- This repository is a prototype. Its BB84 exchange is simulated, its
-  key derivation is demo-grade, and it has not been audited. Do not
-  use it to protect real secrets.
+- This repository is a prototype. Its BB84 exchange is simulated, and
+  it has not been audited. The post-quantum key exchange is real
+  (ML-KEM via liboqs, verified against liboqs's published KATs), but
+  the code around it is unaudited. Do not use it to protect real secrets.
 
 ## If you remember one thing
 
