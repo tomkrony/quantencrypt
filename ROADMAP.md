@@ -4,11 +4,11 @@
 a toolkit and, later, a service that lets developers encrypt data today
 in a way that stays safe when quantum computers arrive.
 
-**Current status (8 December 2026):** Phase 1 complete; Phase 2 not
-started. The public repository now has an interactive web demo, a
-plain-language explainer, example integrations, and a written
-walkthrough, alongside the BB84 simulation and AES-GCM hybrid demo.
-Prototype only — not audited, not production-ready.
+**Current status (8 December 2026):** Phase 2 complete. The public
+repository now has a real post-quantum hybrid key exchange (ML-KEM +
+X25519 via liboqs), ML-DSA signatures, key management with rotation,
+and published benchmarks, alongside the BB84 simulation and AES-GCM
+hybrid demo. Prototype only — not audited, not production-ready.
 See the disclaimer in [README.md](README.md).
 
 ---
@@ -63,23 +63,44 @@ Success criteria:
 post-quantum cryptography, in hybrid mode.
 
 Milestones:
-- Add ML-KEM (Kyber, FIPS 203) key encapsulation via a vetted library
-  (e.g. `liboqs` / `oqs-python`, or the `cryptography` package once it
-  ships PQC support) — hybrid: ML-KEM + X25519, never PQC alone
-- Add ML-DSA (Dilithium, FIPS 204) signatures for authenticity where
-  needed
-- Key management: generation, rotation, and secure storage guidance
-- Performance benchmarks: key sizes, encapsulation / decapsulation time,
-  ciphertext overhead vs. classical-only
-- Replace the BB84-derived key in the demo with a real hybrid KEM, and
-  keep BB84 as a simulation / education module only
+- [x] Add ML-KEM (Kyber, FIPS 203) key encapsulation via a vetted
+      library — hybrid: ML-KEM + X25519, never PQC alone
+      (`src/quantencrypt/pq.py` loads system liboqs 0.13.0 via
+      `ctypes`; `src/quantencrypt/hybrid_kem.py` combines the ML-KEM
+      and X25519 shared secrets with HKDF-SHA256). Note: the
+      `oqs-python` PyPI bindings were not used — they install liboqs
+      by cloning from GitHub at import time, which is blocked in the
+      build sandbox; loading a system liboqs directly is the same
+      vetted C code. See `docs/pqc-status.md`.
+- [x] Add ML-DSA (Dilithium, FIPS 204) signatures for authenticity
+      where needed (`src/quantencrypt/signatures.py`, ML-DSA-65 via
+      liboqs; Ed25519 kept as a classical interim, labelled as such)
+- [x] Key management: generation, rotation, and secure storage
+      guidance (`src/quantencrypt/keymgmt.py`, `docs/key-management.md`;
+      secret files mode 0600, rotation with a grace period)
+- [x] Performance benchmarks: key sizes, encapsulation /
+      decapsulation time, ciphertext overhead vs. classical-only
+      (`benchmarks/bench_pq.py`, results in `docs/benchmarks.md`)
+- [x] Replace the BB84-derived key in the demo with a real hybrid
+      KEM, and keep BB84 as a simulation / education module only
+      (`quantencrypt hybrid` is the real exchange;
+      `quantencrypt demo` is the BB84 simulation; the web demo notes
+      the split)
 
 Success criteria:
-- Interoperability: keys and ciphertexts follow the published standards,
-  not a home-grown format.
-- No custom cryptographic primitives — only vetted libraries and
-  standard algorithms.
-- Benchmarks published in the repo.
+- [x] Interoperability: keys and ciphertexts follow the published
+      standards, not a home-grown format. ML-KEM / ML-DSA keys are
+      the raw FIPS byte strings; the envelope is JSON + base64.
+      The `ctypes` binding was verified against liboqs's published
+      ML-KEM-768 KAT hash (`benchmarks/verify_kat.py`).
+- [x] No custom cryptographic primitives — only vetted libraries
+      and standard algorithms (liboqs for ML-KEM / ML-DSA,
+      `cryptography` for X25519 / Ed25519 / HKDF / AES-GCM).
+- [x] Benchmarks published in the repo (`docs/benchmarks.md`).
+- [ ] Interoperability demonstrated against a *second*
+      implementation (e.g. another language's liboqs binding) —
+      not yet done; the formats are standard, but no cross-check
+      has been run. Carried as an open item, not a blocker.
 
 ## Phase 3 — QKD / BB84 integration and testing
 

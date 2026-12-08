@@ -6,11 +6,12 @@ Quantum-safe encryption toolkit — post-quantum cryptography for modern applica
 > prototype, not production-ready software. It is not audited, not
 > certified, and not unbreakable. Do not use it to protect real secrets,
 > personal data, or production systems. The BB84 simulation is a teaching
-> model of quantum key distribution, not a real quantum channel, and the
-> hybrid encryption demo uses standard AES-GCM with a locally derived key —
-> it does not yet use a standardised post-quantum KEM such as ML-KEM
-> (Kyber). See [ROADMAP.md](ROADMAP.md) for what is planned and what is
-> explicitly out of scope.
+> model of quantum key distribution, not a real quantum channel. The
+> post-quantum key exchange is real — ML-KEM-768 + X25519 via the
+> vetted liboqs library — but the code around it has not been audited.
+> See [ROADMAP.md](ROADMAP.md) for what is planned and what is
+> explicitly out of scope, and [docs/pqc-status.md](docs/pqc-status.md)
+> for exactly what is real and what is not.
 
 ## What it does
 
@@ -20,15 +21,27 @@ encryption. It currently provides:
 - **BB84 quantum key distribution simulation** (`src/quantencrypt/bb84.py`):
   Alice and Bob exchange a sifted key over a simulated quantum channel,
   with optional eavesdropper (Eve) detection via the quantum bit error
-  rate (QBER).
+  rate (QBER). Education only — it is not in the real key-exchange path.
+- **Post-quantum hybrid key exchange** (`src/quantencrypt/pq.py`,
+  `hybrid_kem.py`): real **ML-KEM-768** (FIPS 203) encapsulation via
+  the vetted liboqs library, combined with **X25519** via HKDF-SHA256
+  into a 256-bit key — hybrid, never PQC alone. Needs a system
+  liboqs; see [docs/pqc-status.md](docs/pqc-status.md).
+- **Digital signatures** (`src/quantencrypt/signatures.py`):
+  **ML-DSA-65** (FIPS 204) via liboqs, plus Ed25519 as a classical
+  interim. ML-DSA is the post-quantum one; Ed25519 is not.
+- **Key management** (`src/quantencrypt/keymgmt.py`): generate, store
+  (secret files mode 0600), and rotate key bundles, with a grace
+  period so messages sealed to old keys still open. Storage guidance
+  in [docs/key-management.md](docs/key-management.md).
 - **Hybrid encryption** (`src/quantencrypt/hybrid.py`): AES-256-GCM
-  encryption and decryption, with a key derived from the BB84 sifted key
-  (SHA-256 key derivation). This is the hybrid pattern the product will
-  build on: a quantum / post-quantum key exchange, plus a classical
+  encryption and decryption. This is the hybrid pattern the product
+  builds on: a quantum / post-quantum key exchange, plus a classical
   authenticated cipher for the data itself.
-- **A CLI demo** (`src/quantencrypt/cli.py`) that runs BB84, derives a key,
-  encrypts a message, and decrypts it again, so the whole loop can be
-  seen end to end.
+- **A CLI demo** (`src/quantencrypt/cli.py`): `quantencrypt demo` runs
+  the BB84 simulation; `quantencrypt hybrid` runs the real exchange —
+  ML-KEM + X25519 key agreement, AES-256-GCM encryption, and
+  signatures — end to end.
 - **An interactive web demo** (`demo/index.html`): BB84 in the browser
   with a live QBER chart, an Eve on/off toggle, and a real AES-GCM
   encrypt/decrypt round-trip via WebCrypto. No server, no telemetry.
@@ -53,6 +66,10 @@ QBER jump to about 25%, then run clean again and encrypt a message.
 A written step-by-step walkthrough is in
 [docs/walkthrough.md](docs/walkthrough.md).
 
+The browser demo is the BB84 *simulation* for teaching. The real
+post-quantum exchange runs on the command line (below) — WebCrypto
+has no ML-KEM yet.
+
 ## Quickstart
 
 ```bash
@@ -62,7 +79,15 @@ pip install -e ".[dev]"
 # or, without the dev extras:
 pip install -e .
 
-# Run the demo (seeded, reproducible)
+# Post-quantum parts need a system liboqs — see docs/pqc-status.md
+# (build from source, or: brew install liboqs).
+# Without it, the hybrid demo runs the classical-only X25519 path
+# and says so; nothing pretends to be post-quantum.
+
+# Run the real hybrid demo: ML-KEM + X25519 -> AES-256-GCM
+python -m quantencrypt.cli hybrid
+
+# Run the BB84 simulation demo (education only)
 python -m quantencrypt.cli demo --bits 256 --seed 42
 
 # Run the demo with an eavesdropper
@@ -70,6 +95,9 @@ python -m quantencrypt.cli demo --bits 256 --seed 42 --eavesdropper
 
 # Run the tests
 pytest
+
+# Run the benchmarks (writes docs/benchmarks.md)
+python benchmarks/bench_pq.py --output docs/benchmarks.md
 ```
 
 Requires Python 3.9+ and the `cryptography` package.
@@ -77,7 +105,13 @@ Requires Python 3.9+ and the `cryptography` package.
 ## Examples
 
 ```bash
-# Encrypt a file with a BB84-derived key (seeded, reproducible)
+# Encrypt a file with the real hybrid KEM (ML-KEM + X25519, needs liboqs)
+python examples/encrypt_file_pq.py genkeys keys/alice
+python examples/encrypt_file_pq.py encrypt keys/alice notes.txt notes.txt.qe
+python examples/encrypt_file_pq.py decrypt keys/alice notes.txt.qe notes-restored.txt
+python examples/encrypt_file_pq.py rotate keys/alice   # old files still decrypt
+
+# Encrypt a file with a BB84-derived key (seeded, reproducible) — simulation only
 python examples/encrypt_file.py encrypt notes.txt notes.txt.qe --seed 42
 python examples/encrypt_file.py decrypt notes.txt.qe notes-restored.txt --seed 42
 
@@ -101,32 +135,50 @@ and the examples all run locally.
 ├── ROADMAP.md
 ├── LICENSE
 ├── pyproject.toml
+├── benchmarks/
+│   ├── bench_pq.py     # Performance benchmarks (ML-KEM, ML-DSA, X25519, AES-GCM)
+│   └── verify_kat.py  # Verifies the liboqs binding against the ML-KEM-768 KAT
 ├── demo/
-│   └── index.html     # Interactive BB84 web demo (self-contained)
+│   └── index.html     # Interactive BB84 web demo (self-contained, simulation)
 ├── docs/
+│   ├── benchmarks.md  # Measured benchmark results
 │   ├── explainer.md   # "What breaks, what doesn't"
+│   ├── key-management.md  # Generation, rotation, storage guidance
+│   ├── pqc-status.md  # What is real post-quantum, what is not, how to install liboqs
 │   └── walkthrough.md # 2-minute written demo walkthrough
 ├── examples/
-│   ├── encrypt_file.py    # Encrypt/decrypt a file
+│   ├── encrypt_file.py    # Encrypt/decrypt a file (BB84-derived key, simulation)
+│   ├── encrypt_file_pq.py # Encrypt/decrypt a file (real hybrid ML-KEM + X25519)
 │   └── encrypt_message.py # Encrypt/decrypt a chat message
 ├── src/
 │   └── quantencrypt/
 │       ├── __init__.py
-│       ├── bb84.py        # BB84 QKD simulation
+│       ├── bb84.py        # BB84 QKD simulation (education only)
 │       ├── hybrid.py      # AES-GCM hybrid encryption
-│       └── cli.py         # CLI demo
+│       ├── hybrid_kem.py  # ML-KEM + X25519 hybrid key exchange, envelopes
+│       ├── keymgmt.py     # Key generation, storage, rotation
+│       ├── pq.py          # liboqs backend: ML-KEM (FIPS 203), ML-DSA (FIPS 204)
+│       ├── signatures.py  # ML-DSA and Ed25519 signatures
+│       └── cli.py         # CLI demos: `demo` (BB84) and `hybrid` (real exchange)
 └── tests/
     ├── test_bb84.py
-    ├── test_hybrid.py
+    ├── test_cli_hybrid.py
     ├── test_examples.py
-    └── test_demo.py
+    ├── test_examples_pq.py
+    ├── test_demo.py
+    ├── test_hybrid.py
+    ├── test_hybrid_kem.py
+    ├── test_keymgmt.py
+    ├── test_pq.py
+    └── test_signatures.py
 ```
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) — Phase 0 Foundation (now), Phase 1 MVP demo,
-Phase 2 Post-quantum hybrid encryption, Phase 3 QKD / BB84 integration and
-testing, Phase 4 Product, security audit, and go-to-market.
+See [ROADMAP.md](ROADMAP.md) — Phase 0 Foundation, Phase 1 MVP demo,
+Phase 2 Post-quantum hybrid encryption (complete), Phase 3 QKD / BB84
+integration and testing, Phase 4 Product, security audit, and
+go-to-market.
 
 ## Contributing
 
