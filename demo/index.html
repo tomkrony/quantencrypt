@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>quantencrypt — Interactive BB84 demo</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 860px; margin: 0 auto; padding: 1.5rem; line-height: 1.5; color: #1a1a1a; background: #fff; }
+  h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+  h2 { font-size: 1.2rem; margin-top: 1.75rem; }
+  .disclaimer { border: 2px solid #b45309; background: #fffbeb; padding: 0.75rem 1rem; border-radius: 6px; margin: 1rem 0; }
+  .card { border: 1px solid #ccc; border-radius: 6px; padding: 1rem; margin: 1rem 0; }
+  label { display: block; margin: 0.5rem 0; }
+  input[type="number"], input[type="text"], textarea { font: inherit; padding: 0.3rem; width: 100%; box-sizing: border-box; }
+  button { font: inherit; padding: 0.5rem 1rem; margin: 0.5rem 0.5rem 0.5rem 0; cursor: pointer; }
+  .stats { display: flex; gap: 1rem; flex-wrap: wrap; margin: 0.75rem 0; }
+  .stat { border: 1px solid #ccc; border-radius: 6px; padding: 0.5rem 0.75rem; min-width: 7rem; }
+  .stat strong { display: block; font-size: 1.3rem; }
+  .ok { color: #166534; } .bad { color: #b91c1c; }
+  code, pre { background: #f3f4f6; border-radius: 4px; }
+  pre { padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  canvas { width: 100%; height: 220px; border: 1px solid #ccc; border-radius: 6px; }
+  .mono { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>quantencrypt — interactive BB84 demo</h1>
+<p>Alice and Bob exchange a key over a simulated quantum channel, then use
+it to encrypt a message with AES-256-GCM. Toggle Eve on and watch the
+error rate jump.</p>
+
+<div class="disclaimer">
+<strong>Prototype disclaimer — please read first.</strong> This is a
+research / demo prototype, not production-ready software. It is not
+audited, not certified, and not unbreakable. The BB84 exchange below is a
+<em>simulation</em> in your browser — there is no real quantum channel —
+and the key is derived from the simulated sifted key. Do not use it to
+protect real secrets. See <a href="../README.md">README.md</a> and
+<a href="../docs/explainer.md">docs/explainer.md</a> for what this does
+and does not do.
+</div>
+
+<div class="card">
+<h2>1. Run the key exchange</h2>
+<label>Qubits to send:
+  <input type="number" id="bits" value="256" min="16" max="4096" step="16">
+</label>
+<label>Seed (same seed = same run, so you can reproduce it):
+  <input type="number" id="seed" value="42">
+</label>
+<label>
+  <input type="checkbox" id="eve"> Eve is listening (intercept every qubit)
+</label>
+<p>
+  <button id="runBtn">Run one exchange</button>
+  <button id="run10Btn">Run 10 exchanges</button>
+  <button id="clearBtn">Clear history</button>
+</p>
+<div class="stats">
+  <div class="stat">Sifted key length<strong id="siftedLen">—</strong></div>
+  <div class="stat">QBER<strong id="qber">—</strong></div>
+  <div class="stat">Verdict<strong id="verdict">—</strong></div>
+</div>
+<p class="mono" id="keyPreview"></p>
+<p id="abortMsg" class="bad"></p>
+<h3>QBER over runs (live chart)</h3>
+<canvas id="chart" width="800" height="220"></canvas>
+<p>Dashed line: 11% — above this, the key is treated as compromised and
+is <strong>not</strong> used. With Eve off, QBER should be near 0%.
+With Eve on, expect roughly 25%.</p>
+</div>
+
+<div class="card">
+<h2>2. Encrypt a message with the exchanged key</h2>
+<p>The key is derived from the sifted key with SHA-256, then used with
+real AES-256-GCM in your browser (WebCrypto). This step only runs if the
+latest QBER is 11% or below.</p>
+<label>Message to encrypt:
+  <input type="text" id="message" value="Hello, quantum-safe world!">
+</label>
+<p><button id="encryptBtn">Encrypt &amp; decrypt</button></p>
+<p>Key fingerprint (first 16 hex chars of SHA-256 of the sifted key):
+  <code id="keyFp">—</code></p>
+<p>Ciphertext (base64, nonce + ciphertext + tag):
+  <pre id="ciphertext">—</pre></p>
+<p>Decrypted message: <strong id="decrypted">—</strong></p>
+<p id="cryptoMsg"></p>
+</div>
+
+<div class="card">
+<h2>How to read this demo</h2>
+<ul>
+  <li><strong>QBER</strong> (quantum bit error rate) is the fraction of
+    sifted bits where Bob disagrees with Alice. A low QBER means the
+    channel looks clean; a high QBER means someone — or noise — disturbed
+    it.</li>
+  <li>Try it: run once with Eve off (QBER near 0%), then turn Eve on and
+    run again. The chart should jump to around 25%.</li>
+  <li>Then turn Eve off, run again, and encrypt a message. Change the
+    message and encrypt again to see the ciphertext change.</li>
+  <li>Nothing leaves your browser. There is no server and no telemetry.</li>
+</ul>
+<p>Written walkthrough: <a href="../docs/walkthrough.md">docs/walkthrough.md</a> (2 minutes).
+Plain-language explainer: <a href="../docs/explainer.md">docs/explainer.md</a>.</p>
+</div>
+
+<script>
+"use strict";
+// Seeded RNG (mulberry32) so a seed reproduces a run exactly.
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function simulateBB84(n, seed, eavesdropper) {
+  const rng = mulberry32(seed);
+  const randBit = () => (rng() < 0.5 ? 0 : 1);
+  const aliceBits = [], aliceBases = [], bobBases = [];
+  for (let i = 0; i < n; i++) {
+    aliceBits.push(randBit());
+    aliceBases.push(randBit());
+    bobBases.push(randBit());
+  }
+  let receivedBits = aliceBits.slice();
+  let receivedBases = aliceBases.slice();
+  if (eavesdropper) {
+    for (let i = 0; i < n; i++) {
+      const eveBasis = randBit();
+      const eveBit = eveBasis === aliceBases[i] ? aliceBits[i] : randBit();
+      receivedBits[i] = eveBit;
+      receivedBases[i] = eveBasis;
+    }
+  }
+  const bobBits = [];
+  for (let i = 0; i < n; i++) {
+    bobBits.push(bobBases[i] === receivedBases[i] ? receivedBits[i] : randBit());
+  }
+  const sifted = [], aliceSifted = [];
+  for (let i = 0; i < n; i++) {
+    if (aliceBases[i] === bobBases[i]) {
+      sifted.push(bobBits[i]);
+      aliceSifted.push(aliceBits[i]);
+    }
+  }
+  let errors = 0;
+  for (let i = 0; i < sifted.length; i++) if (sifted[i] !== aliceSifted[i]) errors++;
+  const qber = sifted.length ? errors / sifted.length : 0;
+  return { bitsSent: n, sifted, qber, eavesdropper, seed };
+}
+
+const history = []; // {qber, sifted, eve}
+let lastResult = null;
+let lastKeyBytes = null;
+
+const $ = (id) => document.getElementById(id);
+
+function drawChart() {
+  const canvas = $("chart");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 44, padR = 12, padT = 12, padB = 26;
+  const maxY = 0.5; // 0–50%
+  const y = (v) => padT + (1 - v / maxY) * (H - padT - padB);
+  const x = (i) => padL + (history.length <= 1 ? 0 : i * (W - padL - padR) / (Math.max(history.length - 1, 1)));
+  // Axes and gridlines
+  ctx.strokeStyle = "#999"; ctx.fillStyle = "#333"; ctx.font = "12px sans-serif";
+  ctx.beginPath(); ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.lineTo(W - padR, H - padB); ctx.stroke();
+  [0, 0.11, 0.25, 0.5].forEach((v) => {
+    ctx.beginPath(); ctx.moveTo(padL, y(v)); ctx.lineTo(W - padR, y(v)); ctx.stroke();
+    ctx.fillText(Math.round(v * 100) + "%", 6, y(v) + 4);
+  });
+  // 11% threshold, dashed red
+  ctx.strokeStyle = "#b91c1c"; ctx.setLineDash([6, 4]);
+  ctx.beginPath(); ctx.moveTo(padL, y(0.11)); ctx.lineTo(W - padR, y(0.11)); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#b91c1c"; ctx.fillText("11% abort line", padL + 6, y(0.11) - 4);
+  if (!history.length) { ctx.fillStyle = "#666"; ctx.fillText("Run an exchange to start the chart.", padL + 8, padT + 20); return; }
+  // QBER line + points; red when Eve was on, green when off
+  ctx.strokeStyle = "#166534"; ctx.lineWidth = 2;
+  ctx.beginPath();
+  history.forEach((h, i) => { const px = x(i), py = y(Math.min(h.qber, maxY)); i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); });
+  ctx.stroke(); ctx.lineWidth = 1;
+  history.forEach((h, i) => {
+    ctx.fillStyle = h.eve ? "#b91c1c" : "#166534";
+    ctx.beginPath(); ctx.arc(x(i), y(Math.min(h.qber, maxY)), 4, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.fillStyle = "#333";
+  ctx.fillText("Run", padL, H - 8);
+}
+
+function showResult(result) {
+  lastResult = result;
+  history.push({ qber: result.qber, sifted: result.sifted.length, eve: result.eavesdropper });
+  $("siftedLen").textContent = result.sifted.length + " bits";
+  $("qber").textContent = (result.qber * 100).toFixed(1) + "%";
+  const verdict = $("verdict");
+  if (result.qber > 0.11) {
+    verdict.textContent = "Unsafe — do not use this key";
+    verdict.className = "bad";
+    $("abortMsg").textContent = "QBER is above 11%: this key must not be used. The encrypt step below is blocked for this run.";
+  } else {
+    verdict.textContent = "Looks clean";
+    verdict.className = "ok";
+    $("abortMsg").textContent = "";
+  }
+  $("keyPreview").textContent = "Sifted key (first 64 bits): " + result.sifted.slice(0, 64).join("") + (result.sifted.length > 64 ? "…" : "");
+  drawChart();
+}
+
+function readInputs() {
+  const bits = Math.max(16, Math.min(4096, parseInt($("bits").value, 10) || 256));
+  const seed = parseInt($("seed").value, 10) || 0;
+  return { bits, seed, eve: $("eve").checked };
+}
+
+$("runBtn").addEventListener("click", () => {
+  const { bits, seed, eve } = readInputs();
+  showResult(simulateBB84(bits, seed, eve));
+});
+
+$("run10Btn").addEventListener("click", () => {
+  const { bits, seed, eve } = readInputs();
+  for (let k = 0; k < 10; k++) showResult(simulateBB84(bits, seed + k, eve));
+});
+
+$("clearBtn").addEventListener("click", () => {
+  history.length = 0; lastResult = null; lastKeyBytes = null;
+  $("siftedLen").textContent = "—"; $("qber").textContent = "—";
+  $("verdict").textContent = "—"; $("keyPreview").textContent = "";
+  $("abortMsg").textContent = ""; $("keyFp").textContent = "—";
+  $("ciphertext").textContent = "—"; $("decrypted").textContent = "—";
+  drawChart();
+});
+
+function bufToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = "";
+  bytes.forEach((b) => { s += String.fromCharCode(b); });
+  return btoa(s);
+}
+function hexOf(buf) {
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+$("encryptBtn").addEventListener("click", async () => {
+  const msg = $("cryptoMsg");
+  if (!lastResult) { msg.textContent = "Run a key exchange first."; return; }
+  if (lastResult.qber > 0.11) { msg.textContent = "Blocked: the latest key is unsafe (QBER above 11%). Run again with Eve off."; return; }
+  if (!window.crypto || !crypto.subtle) {
+    msg.textContent = "WebCrypto is not available here. Serve this page over http://localhost (for example: python3 -m http.server) instead of opening it as a file.";
+    return;
+  }
+  try {
+    const bitString = lastResult.sifted.join("");
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bitString));
+    $("keyFp").textContent = hexOf(digest).slice(0, 16);
+    const key = await crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const plaintext = new TextEncoder().encode($("message").value);
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+    const combined = new Uint8Array(12 + ct.byteLength);
+    combined.set(iv, 0); combined.set(new Uint8Array(ct), 12);
+    $("ciphertext").textContent = bufToBase64(combined.buffer);
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+    const recovered = new TextDecoder().decode(pt);
+    $("decrypted").textContent = recovered;
+    msg.textContent = recovered === $("message").value ? "Round-trip succeeded: decrypted text matches." : "Round-trip FAILED: mismatch.";
+  } catch (e) {
+    msg.textContent = "Encryption failed: " + e.message;
+  }
+});
+
+drawChart();
+</script>
+</body>
+</html>
